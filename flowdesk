@@ -24,7 +24,8 @@ if [ ! -f "$env_file" ]; then
         echo "Existing volumes for $project. Restore $env_file and its keys or use a new COMPOSE_PROJECT_NAME." >&2
         exit 1
     fi
-    uv run --project ../services/auth --frozen python scripts/prepare_env.py .demo
+    uv run --project ../services/auth --python 3.13 --frozen --no-dev --isolated \
+        python scripts/prepare_env.py .demo --port "${GATEWAY_PORT:-18947}"
 fi
 
 if [ -n "${FRONTEND_PORT:-}" ]; then

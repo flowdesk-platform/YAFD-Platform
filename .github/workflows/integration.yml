@@ -6,6 +6,8 @@ jobs:
   compose:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      WITH_FRONTEND: ${{ secrets.FRONTEND_READ_TOKEN != '' }}
     defaults:
       run:
         working-directory: platform
@@ -15,11 +17,15 @@ jobs:
           path: platform
           persist-credentials: false
       - name: Read pinned frontend revision
+        if: env.WITH_FRONTEND == 'true'
         id: frontend
         run: jq -er '"revision=" + .frontend.commit' services.lock.json >> "$GITHUB_OUTPUT"
-      - name: Check out the frontend from the same repository
+      - name: Check out the private frontend
+        if: env.WITH_FRONTEND == 'true'
         uses: actions/checkout@v4
         with:
+          repository: flowdesk-platform/YAFD-Frontend
+          token: ${{ secrets.FRONTEND_READ_TOKEN }}
           path: frontend
           ref: ${{ steps.frontend.outputs.revision }}
           persist-credentials: false
@@ -31,7 +37,12 @@ jobs:
           version: "0.9.28"
       - name: Clone pinned revisions and compare wheel contents
         run: |
-          python scripts/bootstrap.py
+          if [ "$WITH_FRONTEND" = true ]; then
+            python scripts/bootstrap.py
+          else
+            echo "::notice::Missing FRONTEND_READ_TOKEN. Testing the backend only."
+            python scripts/bootstrap.py --backend-only
+          fi
           uvx ruff@0.17.5 check scripts
           uvx ruff@0.17.5 format --check scripts
       - name: Start an isolated project

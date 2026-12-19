@@ -8,31 +8,33 @@ This repository runs five independent FastAPI applications and their workers tog
 
 ## Quick start
 
-Use a fresh directory, a POSIX shell, Git, Python 3.13, uv, Docker with BuildKit and Compose v2 with `--wait`. Allow outbound downloads for GitHub, Python packages and images. Start in a shell without application environment overrides. Choose a path without spaces and leave ports 18947 and 3000 free.
+From the Platform checkout, start the entire stack with one command.
 
 ```sh
-mkdir yafd-demo && cd yafd-demo
-git clone https://github.com/flowdesk-platform/YAFD-Platform.git platform
-cd platform
-python3 scripts/bootstrap.py
-../services/auth/.venv/bin/python scripts/prepare_env.py .demo --port 18947
-demo() { docker compose -p yafd-demo --env-file .demo/test.env "$@"; }
-demo config --quiet
-demo up --build -d --wait --wait-timeout 240
-curl -fsS http://127.0.0.1:18947/ready
+./flowdesk up
 ```
 
-Expect `{"status":"ok"}`. The gateway listens on loopback at `http://127.0.0.1:18947`.
+Open [FlowDesk](http://localhost:3000). The launcher waits for the UI and the [gateway](http://127.0.0.1:18947/ready) to respond, including requests through the nginx proxy.
 
-Open the UI at `http://localhost:3000`. The bootstrap script checks out the pinned commit from this repository's independent `frontend` branch into `../frontend`. Keep `platform` on `master`. The environment generator enables the Compose `frontend` profile when it finds the sibling Dockerfile.
+For a new installation, use a fresh parent directory without spaces and run the following line. You need Git with read access to both private repositories, uv, a POSIX shell and a running Docker daemon with Compose v2 and BuildKit. Allow outbound downloads for GitHub, Python, npm and container images.
 
-For an existing environment, use `demo --profile frontend up --build -d --wait` with the original project name and environment file. Set `FRONTEND_PORT` and `FRONTEND_ORIGIN` together if port 3000 is taken.
+```sh
+git clone https://github.com/flowdesk-platform/YAFD-Platform.git platform && ./platform/flowdesk up
+```
 
-To upgrade an existing installation, back up Auth and Tickets first. Stop old workers and APIs before applying migrations. Start the new Tickets consumer before Auth publishes its identity snapshots. Use the same Compose project and volumes throughout the upgrade. The four successful one-shot migrations should appear as exited in `demo ps -a`.
+The launcher clones missing [pinned revisions](services.lock.json) beside this directory into `services/`, `packages/yafd_security/` and `frontend/`. Existing Git checkouts use their local code, including uncommitted changes. The launcher reports differences from the pinned versions and checks the shared library against the service wheels. Use a fresh workspace for an exact release.
 
-The bootstrap script clones the exact [service revisions](services.lock.json) into sibling directories, verifies imports and wheel contents, and installs the Auth and Gateway tools. It stops on a dirty or mismatched checkout. Use a fresh workspace for another release. On subsequent starts reuse the same environment file and project name. Run `demo stop` to preserve your containers and data. Recreate the shell function when opening another terminal.
+On the first run, the launcher creates credentials and signing keys in `.demo/`. Keep this directory private and reuse it with the same Docker volumes. Compose builds the images, applies migrations and starts the services. Run `./flowdesk up` again after code changes. From inside Platform:
 
-The generator creates a new private directory with random credentials and disposable signing keys. It refuses to overwrite an existing directory. Keep the environment file and keys private. The [environment template](.env.example) lists inputs for a separately configured deployment.
+```sh
+./flowdesk ps
+./flowdesk logs -f gateway
+./flowdesk stop
+```
+
+The default Compose project is `flowdesk`. For an existing installation set `COMPOSE_PROJECT_NAME` to the original project name for every command. To use different ports, export `FRONTEND_PORT` and `GATEWAY_PORT` before starting. The launcher derives the allowed localhost origin from the frontend port. The [environment template](.env.example) lists inputs for separate deployments.
+
+Before upgrading existing databases, back up Auth and Tickets and stop old workers and APIs. Use the same project and volumes throughout the upgrade. The four migration jobs should exit successfully in `./flowdesk ps -a`.
 
 ## Architecture
 
@@ -63,7 +65,7 @@ flowchart TD
 | Checkout | Responsibility |
 | --- | --- |
 | [platform](https://github.com/flowdesk-platform/YAFD-Platform) | Compose, version manifest, bootstrap and E2E |
-| [frontend](https://github.com/flowdesk-platform/YAFD-Platform/tree/frontend) | React client for customers, support staff and administrators |
+| [frontend](https://github.com/flowdesk-platform/YAFD-Frontend) | React client for customers, support staff and administrators |
 | [services/auth](https://github.com/flowdesk-platform/YAFD-Auth) | Argon2id passwords, JWT issuance, rotating refresh tokens, revocation and identity events |
 | [services/tickets](https://github.com/flowdesk-platform/YAFD-Tickets) | Categories, assignment, status transitions, history, access decisions and outbox |
 | [services/chat](https://github.com/flowdesk-platform/YAFD-Chat) | WebSocket rooms, persisted messages and paginated HTTP history |
@@ -88,7 +90,7 @@ Gateway and backends verify issuer, target audience and expiry against Auth keys
 For an automated walkthrough including failures use the separate QA project below. For manual exploration use an API client against the gateway. The walkthrough uses the L1–L3 API.
 
 1. Register a customer and an operator with `POST /auth/register` using email, password, fname and lname. Copy the operator UUID from the response.
-2. Run `demo exec -T auth uv run --no-sync python -m yafd_auth.infrastructure.cli update-user "$OPERATOR_UUID" --role admin` after setting that shell variable. Log in both users with `POST /auth/login` using email and password. Send `Authorization: Bearer <access_token>` on protected calls.
+2. Run `docker compose -p flowdesk --env-file .demo/test.env exec -T auth uv run --no-sync python -m yafd_auth.infrastructure.cli update-user "$OPERATOR_UUID" --role admin` after setting that shell variable. Log in both users with `POST /auth/login` using email and password. Send `Authorization: Bearer <access_token>` on protected calls.
 3. As admin, create a category with `POST /ticket-categories` and `{"name":"Access"}`. As customer, send the following to `POST /tickets` using the category ID from the previous call.
 
 ```json
@@ -101,12 +103,13 @@ For an automated walkthrough including failures use the separate QA project belo
 
 ## Tests
 
-Each linked component documents its own pytest and migration setup. Use disposable databases. Auth tests recreate tables. The service workflows run Ruff, mypy, pre-commit, branch coverage and independent builds. The integration workflow exercises the pinned combination.
+Each linked component documents its own pytest and migration setup. Use disposable databases. Auth tests recreate tables. The service workflows run Ruff, mypy, pre-commit, branch coverage and independent builds. The integration workflow checks all five services. To include the private client in Platform CI, configure the Actions secret `FRONTEND_READ_TOKEN` with read access to the contents of YAFD-Frontend. Without the secret the job explicitly reports backend-only coverage. The frontend repository runs its own lint, tests and build.
 
-Run the following from platform after bootstrap. Use a fresh project name and free port. **This test writes data, changes user roles and stops and restarts dependencies.** Never point it at a shared installation.
+Run the following from a fresh Platform checkout with Python 3.13. The strict bootstrap rejects mismatched or modified checkouts and installs the Auth and Gateway tools. Use a fresh project name and free ports. **This test writes data, changes user roles and stops and restarts dependencies.** Never point it at a shared installation.
 
 ```sh
-python3 scripts/check_service_boundaries.py
+python3 scripts/bootstrap.py
+export FRONTEND_PORT=3001
 project="yafd-qa-$(python3 -c 'import secrets; print(secrets.token_hex(6))')"
 qa_dir=".qa/$project"
 ../services/auth/.venv/bin/python scripts/prepare_env.py "$qa_dir" --port 18948
