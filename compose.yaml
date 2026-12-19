@@ -228,6 +228,11 @@ services:
       args:
         VITE_API_BASE_URL: /api
     ports: ["127.0.0.1:${FRONTEND_PORT:-3000}:3000"]
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO /dev/null http://127.0.0.1:3000/ && wget -qO /dev/null http://127.0.0.1:3000/api/ready"]
+      interval: 5s
+      timeout: 10s
+      retries: 20
     networks: [edge]
     depends_on:
       gateway:

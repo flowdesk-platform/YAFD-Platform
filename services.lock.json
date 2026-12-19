@@ -20,8 +20,8 @@
     "commit": "f89565e9acd91dffe425ea8c490599cfb56c4a2c"
   },
   "frontend": {
-    "repository": "https://github.com/flowdesk-platform/YAFD-Platform.git",
-    "commit": "8a72310e61934fd39e724d4994ce18c9f132e232"
+    "repository": "https://github.com/flowdesk-platform/YAFD-Frontend.git",
+    "commit": "d3fbe75cc8b70822d752a0ad26d4bdf0be9adc33"
   },
   "security": {
     "repository": "https://github.com/flowdesk-platform/YAFD-Security.git",

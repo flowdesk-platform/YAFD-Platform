@@ -1,0 +1,37 @@
+#!/bin/sh
+set -eu
+cd "$(dirname "$0")"
+
+project=${COMPOSE_PROJECT_NAME:-flowdesk}
+env_file=.demo/test.env
+compose() {
+    docker compose -p "$project" -f compose.yaml --env-file "$env_file" --profile frontend "$@"
+}
+
+case "${1:-up}" in
+    stop|ps|logs) compose "$@"; exit ;;
+    up) ;;
+    *) echo "Usage: ./flowdesk [up | stop | ps | logs] [service ...]" >&2; exit 2 ;;
+esac
+
+docker info >/dev/null
+docker compose version
+uv run --no-project --python 3.13 python scripts/bootstrap.py --workspace
+
+if [ ! -f "$env_file" ]; then
+    volumes=$(docker volume ls -q --filter "label=com.docker.compose.project=$project")
+    if [ -n "$volumes" ]; then
+        echo "Existing volumes for $project. Restore $env_file and its keys or use a new COMPOSE_PROJECT_NAME." >&2
+        exit 1
+    fi
+    uv run --project ../services/auth --frozen python scripts/prepare_env.py .demo
+fi
+
+if [ -n "${FRONTEND_PORT:-}" ]; then
+    export FRONTEND_ORIGIN="${FRONTEND_ORIGIN:-http://localhost:$FRONTEND_PORT}"
+fi
+compose up --build -d --wait --wait-timeout 240
+ui=$(compose port frontend 3000)
+api=$(compose port gateway 8000)
+echo "FlowDesk  http://localhost:${ui##*:}"
+echo "Gateway   http://$api/ready"
