@@ -221,6 +221,18 @@ services:
     healthcheck: *ready
     restart: unless-stopped
     stop_grace_period: 25s
+  frontend:
+    profiles: [frontend]
+    build:
+      context: ../frontend
+      args:
+        VITE_API_BASE_URL: /api
+    ports: ["127.0.0.1:${FRONTEND_PORT:-3000}:3000"]
+    networks: [edge]
+    depends_on:
+      gateway:
+        condition: service_healthy
+    restart: unless-stopped
   gateway:
     build: ../services/gateway
     ports: ["127.0.0.1:${GATEWAY_PORT:-8080}:8000"]

@@ -14,6 +14,15 @@ jobs:
         with:
           path: platform
           persist-credentials: false
+      - name: Read pinned frontend revision
+        id: frontend
+        run: jq -er '"revision=" + .frontend.commit' services.lock.json >> "$GITHUB_OUTPUT"
+      - name: Check out the frontend from the same repository
+        uses: actions/checkout@v4
+        with:
+          path: frontend
+          ref: ${{ steps.frontend.outputs.revision }}
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"

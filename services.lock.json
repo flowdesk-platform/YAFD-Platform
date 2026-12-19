@@ -1,26 +1,30 @@
 {
   "auth": {
-    "repository": "https://github.com/maniakalochka/YAFD-Auth.git",
-    "commit": "996939db0dfac7ba3158f56fee36318985286e36"
+    "repository": "https://github.com/flowdesk-platform/YAFD-Auth.git",
+    "commit": "85d46d68b4beedad0743ac2f722dc68f902a95d1"
   },
   "tickets": {
-    "repository": "https://github.com/maniakalochka/YAFD-Tickets.git",
-    "commit": "ad8c72271408d4f9808c4afc7491c339e63459c6"
+    "repository": "https://github.com/flowdesk-platform/YAFD-Tickets.git",
+    "commit": "5a050376eaeea02654de251ff462df763bf9574b"
   },
   "chat": {
-    "repository": "https://github.com/maniakalochka/YAFD-Chat.git",
+    "repository": "https://github.com/flowdesk-platform/YAFD-Chat.git",
     "commit": "8666a39808dc831703890b86b84b698c1c505470"
   },
   "notifications": {
-    "repository": "https://github.com/maniakalochka/YetAnotherFlowDesk-Notifications.git",
-    "commit": "051514743a7f83bcef1c85fd5d428eeea38f4e33"
+    "repository": "https://github.com/flowdesk-platform/YetAnotherFlowDesk-Notifications.git",
+    "commit": "1caeead05547f9eeb7b877510062e2cdb1b1ade7"
   },
   "gateway": {
-    "repository": "https://github.com/maniakalochka/YAFD-Gateway.git",
-    "commit": "7c9d77494c04b234286fc24b0ae05320ded6c5d7"
+    "repository": "https://github.com/flowdesk-platform/YAFD-Gateway.git",
+    "commit": "f89565e9acd91dffe425ea8c490599cfb56c4a2c"
+  },
+  "frontend": {
+    "repository": "https://github.com/flowdesk-platform/YAFD-Platform.git",
+    "commit": "8a72310e61934fd39e724d4994ce18c9f132e232"
   },
   "security": {
-    "repository": "https://github.com/maniakalochka/YAFD-Security.git",
+    "repository": "https://github.com/flowdesk-platform/YAFD-Security.git",
     "commit": "3bea75707b1768abebd86a69525ce27b9d127a28"
   }
 }

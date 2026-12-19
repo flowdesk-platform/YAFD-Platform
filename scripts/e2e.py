@@ -135,7 +135,7 @@ asyncio.run(run())
 """
 
 
-def run(stack):
+def run(stack, *, legacy=False):
     http = httpx.Client(base_url="http://" + stack.address, timeout=12, trust_env=False)
 
     def request(method, path, token=None, body=None):
@@ -196,6 +196,7 @@ def run(stack):
     if stack.accounts.exists():
         (admin_id, ad), (owner_id, ow), (other_id, other) = json.loads(stack.accounts.read_text())
         stack.cli(owner_id, "--enable", "--role", "user")
+        stack.cli(other_id, "--enable", "--role", "user")
         print("RESUME existing disposable accounts")
     else:
         actors = [register() for _ in range(3)]
@@ -223,14 +224,16 @@ def run(stack):
         "title": "Access",
         "description": "Example",
         "priority": "medium",
-        "status": "open",
         "ticket_category_id": category["id"],
     }
+    if legacy:
+        data["status"] = "open"
+    hidden = 403 if legacy else 404
     tid = success("POST", "/tickets", owner, data, 201)["id"]
     path = "/tickets/" + tid
     history = path + "/messages"
     assert success("GET", path, owner)["id"] == tid
-    assert request("GET", path, stranger).status_code == 403
+    assert request("GET", path, stranger).status_code == hidden
     assert request("PATCH", path + "/status", owner, {"status": "closed"}).status_code == 403
     success("PATCH", path + "/status", admin, {"status": "in_progress"})
     assert len(success("GET", path + "/status-history", owner)) == 1
@@ -253,7 +256,7 @@ def run(stack):
         assert msg == json.loads(second.recv(timeout=8))
         assert msg["author_id"] == owner_id and msg["content"] == "hello"
     assert success("GET", history + "?limit=1", owner)[0]["id"] == msg["id"]
-    assert request("GET", history, stranger).status_code == 403
+    assert request("GET", history, stranger).status_code == hidden
     blocked(tid, stranger)
     missing = str(uuid4())
     assert request("GET", "/tickets/" + missing + "/messages", owner).status_code == 404
@@ -363,13 +366,75 @@ def run(stack):
         closed(ws, {1008})
     blocked(tid, owner)
     assert len(success("GET", history, owner)) == 1
-    http.close()
     print("PASS 11 restart persistence, shutdown with open socket, archive semantics", flush=True)
+    if not legacy:
+        employee_path = "/users/" + other_id
+        profile = success("GET", employee_path, admin)
+
+        def change(**fields):
+            nonlocal profile
+            profile = success(
+                "PATCH", employee_path, admin, {"version": profile["version"], **fields}
+            )
+
+        try:
+            change(role="support", support_level="L1")
+            agent = login(other)
+            wait(lambda: request("GET", "/tickets/queue", agent).status_code == 200)
+            case = success("POST", "/tickets", owner, data, 201)
+            case_path = "/tickets/" + case["id"]
+            assert case["support_level"] == "L1" and case["assigned_to_id"] is None
+            assert success("POST", case_path + "/take", agent)["status"] == "in_progress"
+            for target in ("L2", "L3"):
+                moved = success(
+                    "POST",
+                    case_path + "/escalate",
+                    agent,
+                    {
+                        "reason": "Diagnostics",
+                        "support_level": target,
+                    },
+                )
+                assert moved["assigned_to_id"] is None and moved["support_level"] == target
+                assert request("GET", case_path, agent).status_code == 404
+                change(support_level=target)
+                agent = login(other)
+                wait(lambda: request("GET", case_path, agent).status_code == 200)
+                success("POST", case_path + "/take", agent)
+            last_version = profile["version"]
+            change(is_active=False)
+            stale = request(
+                "PATCH",
+                employee_path,
+                admin,
+                {
+                    "version": last_version,
+                    "is_active": True,
+                },
+            )
+            assert stale.status_code == 409
+            wait(lambda: success("GET", case_path, admin)["assigned_to_id"] is None)
+            changes = success("GET", case_path + "/assignment-history", admin)
+            assert [row["action"] for row in changes] == [
+                "created",
+                "taken",
+                "escalated",
+                "taken",
+                "escalated",
+                "taken",
+                "unassigned",
+            ]
+            assert changes[2]["reason"] == "Diagnostics"
+        finally:
+            change(role="user", is_active=True)
+        print("PASS 12 L1-L3 escalation, identity updates and automatic release", flush=True)
+    http.close()
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", required=True)
     parser.add_argument("--env-file", type=Path, required=True)
+    parser.add_argument("--legacy", action="store_true", help="Test the pre-L1 pinned release")
     args = parser.parse_args()
-    run(Compose(args.project, args.env_file))
+    run(Compose(args.project, args.env_file), legacy=args.legacy)

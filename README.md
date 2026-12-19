@@ -1,6 +1,6 @@
 # YetAnotherFlowDesk
 
-A help desk backend built around one support ticket. A customer opens a request, receives an in-app notification and discusses the issue with support in real time. Support can assign the ticket, change its status and archive the conversation. The status history records who made each change.
+A help desk with a React client and five FastAPI services. A customer opens a request, receives an in-app notification and discusses the issue with support in real time. Support staff claim tickets from their line and escalate them with a reason. Administrators manage assignments, support lines and archiving. The status history records who made each change.
 
 This repository runs five independent FastAPI applications and their workers together. It contains the integration environment, pinned Git revisions and an end-to-end test. The services each have their own repository, dependency lock, Docker build and CI.
 
@@ -8,11 +8,11 @@ This repository runs five independent FastAPI applications and their workers tog
 
 ## Quick start
 
-Use a fresh directory, a POSIX shell, Git, Python 3.13, uv, Docker with BuildKit and Compose v2 with `--wait`. Allow outbound downloads for GitHub, Python packages and images. Start in a shell without application environment overrides. Choose a path without spaces and leave port 18947 free.
+Use a fresh directory, a POSIX shell, Git, Python 3.13, uv, Docker with BuildKit and Compose v2 with `--wait`. Allow outbound downloads for GitHub, Python packages and images. Start in a shell without application environment overrides. Choose a path without spaces and leave ports 18947 and 3000 free.
 
 ```sh
 mkdir yafd-demo && cd yafd-demo
-git clone --branch main https://github.com/maniakalochka/YetAnotherFlowDesk.git platform
+git clone https://github.com/flowdesk-platform/YAFD-Platform.git platform
 cd platform
 python3 scripts/bootstrap.py
 ../services/auth/.venv/bin/python scripts/prepare_env.py .demo --port 18947
@@ -22,7 +22,13 @@ demo up --build -d --wait --wait-timeout 240
 curl -fsS http://127.0.0.1:18947/ready
 ```
 
-Expect `{"status":"ok"}`. Only the gateway publishes a port, bound to loopback. The four successful one-shot migrations should appear as exited in `demo ps -a`. The user interface for this project is the HTTP and WebSocket API.
+Expect `{"status":"ok"}`. The gateway listens on loopback at `http://127.0.0.1:18947`.
+
+Open the UI at `http://localhost:3000`. The bootstrap script checks out the pinned commit from this repository's independent `frontend` branch into `../frontend`. Keep `platform` on `master`. The environment generator enables the Compose `frontend` profile when it finds the sibling Dockerfile.
+
+For an existing environment, use `demo --profile frontend up --build -d --wait` with the original project name and environment file. Set `FRONTEND_PORT` and `FRONTEND_ORIGIN` together if port 3000 is taken.
+
+To upgrade an existing installation, back up Auth and Tickets first. Stop old workers and APIs before applying migrations. Start the new Tickets consumer before Auth publishes its identity snapshots. Use the same Compose project and volumes throughout the upgrade. The four successful one-shot migrations should appear as exited in `demo ps -a`.
 
 The bootstrap script clones the exact [service revisions](services.lock.json) into sibling directories, verifies imports and wheel contents, and installs the Auth and Gateway tools. It stops on a dirty or mismatched checkout. Use a fresh workspace for another release. On subsequent starts reuse the same environment file and project name. Run `demo stop` to preserve your containers and data. Recreate the shell function when opening another terminal.
 
@@ -56,13 +62,14 @@ flowchart TD
 
 | Checkout | Responsibility |
 | --- | --- |
-| [platform](https://github.com/maniakalochka/YetAnotherFlowDesk) | Compose, version manifest, bootstrap and E2E |
-| [services/auth](https://github.com/maniakalochka/YAFD-Auth) | Argon2id passwords, JWT issuance, rotating refresh tokens, revocation and identity events |
-| [services/tickets](https://github.com/maniakalochka/YAFD-Tickets) | Categories, assignment, status transitions, history, access decisions and outbox |
-| [services/chat](https://github.com/maniakalochka/YAFD-Chat) | WebSocket rooms, persisted messages and paginated HTTP history |
-| [services/notifications](https://github.com/maniakalochka/YetAnotherFlowDesk-Notifications) | Idempotent event consumption, recipient inbox and read state |
-| [services/gateway](https://github.com/maniakalochka/YAFD-Gateway) | HTTP and WS routing, token validation, Redis rate limiting and origin checks |
-| [packages/yafd_security](https://github.com/maniakalochka/YAFD-Security) | Shared RS256 verification, claim checks and JWKS caching |
+| [platform](https://github.com/flowdesk-platform/YAFD-Platform) | Compose, version manifest, bootstrap and E2E |
+| [frontend](https://github.com/flowdesk-platform/YAFD-Platform/tree/frontend) | React client for customers, support staff and administrators |
+| [services/auth](https://github.com/flowdesk-platform/YAFD-Auth) | Argon2id passwords, JWT issuance, rotating refresh tokens, revocation and identity events |
+| [services/tickets](https://github.com/flowdesk-platform/YAFD-Tickets) | Categories, assignment, status transitions, history, access decisions and outbox |
+| [services/chat](https://github.com/flowdesk-platform/YAFD-Chat) | WebSocket rooms, persisted messages and paginated HTTP history |
+| [services/notifications](https://github.com/flowdesk-platform/YetAnotherFlowDesk-Notifications) | Idempotent event consumption, recipient inbox and read state |
+| [services/gateway](https://github.com/flowdesk-platform/YAFD-Gateway) | HTTP and WS routing, token validation, Redis rate limiting and origin checks |
+| [packages/yafd_security](https://github.com/flowdesk-platform/YAFD-Security) | Shared RS256 verification, claim checks and JWKS caching |
 
 Each data-owning application uses PostgreSQL, async SQLAlchemy and Alembic. Chat stores ticket and author UUIDs and asks Tickets for permission. This keeps ticket policy in one service. It also makes new chat operations depend on both Tickets and Auth.
 
@@ -78,19 +85,19 @@ Gateway and backends verify issuer, target audience and expiry against Auth keys
 
 ## Walkthrough
 
-For an automated walkthrough including failures use the separate QA project below. For manual exploration use an API client against the gateway.
+For an automated walkthrough including failures use the separate QA project below. For manual exploration use an API client against the gateway. The walkthrough uses the L1–L3 API.
 
 1. Register a customer and an operator with `POST /auth/register` using email, password, fname and lname. Copy the operator UUID from the response.
 2. Run `demo exec -T auth uv run --no-sync python -m yafd_auth.infrastructure.cli update-user "$OPERATOR_UUID" --role admin` after setting that shell variable. Log in both users with `POST /auth/login` using email and password. Send `Authorization: Bearer <access_token>` on protected calls.
 3. As admin, create a category with `POST /ticket-categories` and `{"name":"Access"}`. As customer, send the following to `POST /tickets` using the category ID from the previous call.
 
 ```json
-{"title":"Sign-in problem","description":"Unable to open the dashboard","priority":"medium","status":"open","ticket_category_id":1}
+{"title":"Sign-in problem","description":"Unable to open the dashboard","priority":"medium","ticket_category_id":1}
 ```
 
 4. Poll `GET /notifications/` as the customer. As admin, send `{"status":"in_progress"}` to `PATCH /tickets/{id}/status`. Read `GET /tickets/{id}/status-history`.
 5. Connect both accounts to `ws://127.0.0.1:18947/tickets/{id}/ws` using a client that supports the Authorization header. Send `{"content":"I can help."}`. Check both clients receive the same message ID and read `GET /tickets/{id}/messages?skip=0&limit=30`.
-6. A different customer should receive 403 for this ticket. An admin can archive it with `DELETE /tickets/{id}`. Authorized users can still read the history.
+6. A different customer should receive 404 for this ticket. An admin can archive it with `DELETE /tickets/{id}`. Authorized users can still read the history.
 
 ## Tests
 
@@ -109,7 +116,7 @@ qa up --build -d --wait --wait-timeout 240
 qa stop
 ```
 
-The test registers three users, exercises role and ownership boundaries, checks delivery and live chat, revokes sessions, interrupts upstreams and PostgreSQL, restarts RabbitMQ and republishes an event. It also verifies that archived conversations become read-only.
+Use `--legacy` with `scripts/e2e.py` only for deployments from before support lines were introduced. The default test additionally exercises L1 → L2 → L3, profile version conflicts and automatic release after deactivation. The test registers three users, exercises role and ownership boundaries, checks delivery and live chat, revokes sessions, interrupts upstreams and PostgreSQL, restarts RabbitMQ and republishes an event. It also verifies that archived conversations become read-only.
 
 ## Limitations
 

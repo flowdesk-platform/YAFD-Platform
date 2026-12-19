@@ -16,12 +16,16 @@ def git(folder, *args):
 
 def install(local=None):
     versions = json.loads((ROOT / "services.lock.json").read_text())
-    for name in ("auth", "tickets", "chat", "notifications", "gateway", "security"):
+    paths = {
+        "security": Path("packages/yafd_security"),
+        "frontend": Path("frontend"),
+    }
+    for name in ("auth", "tickets", "chat", "notifications", "gateway", "security", "frontend"):
         item = versions[name]
         revision = item["commit"]
         if not re.fullmatch("[0-9a-f]{40}", revision):
             raise ValueError(f"Invalid revision for {name}")
-        relative = Path("packages/yafd_security" if name == "security" else "services/" + name)
+        relative = paths.get(name, Path("services") / name)
         dest = ROOT.parent / relative
         if not dest.exists():
             dest.parent.mkdir(parents=True, exist_ok=True)

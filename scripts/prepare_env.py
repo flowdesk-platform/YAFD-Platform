@@ -23,6 +23,8 @@ def prepare(directory: Path, port: int) -> None:
         "GATEWAY_PORT": str(port),
         "RABBITMQ_USER": "qa",
     }
+    if (Path(__file__).resolve().parents[2] / "frontend" / "Dockerfile").is_file():
+        env["COMPOSE_PROFILES"] = "frontend"
     for key in (
         "AUTH_DB_PASSWORD",
         "TICKETS_DB_PASSWORD",
