@@ -1,0 +1,262 @@
+x-db: &db
+  image: postgres:17.6-alpine
+  healthcheck:
+    test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+    interval: 3s
+    timeout: 3s
+    retries: 30
+x-ready: &ready
+  test: ["CMD", "uv", "run", "--no-sync", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/ready', timeout=8)"]
+  interval: 5s
+  timeout: 10s
+  retries: 30
+x-broker-url: &broker amqp://${RABBITMQ_USER:?required}:${RABBITMQ_PASSWORD:?required}@rabbitmq:5672/
+x-issuer: &issuer ${AUTH_ISSUER:-http://localhost:8002}
+x-auth: &auth
+  build: {context: ../services/auth, target: runtime}
+  environment:
+    AUTH_DATABASE_URL: postgresql+asyncpg://auth:${AUTH_DB_PASSWORD:?required}@auth-postgres:5432/auth
+    AUTH_REDIS_URL: redis://auth-redis:6379/0
+    AUTH_RABBITMQ_URL: *broker
+    AUTH_PRIVATE_KEY_PATH: /run/auth-keys/${AUTH_ACTIVE_KID:-dev-1}.pem
+    AUTH_PUBLIC_JWKS_PATH: /run/auth-keys/jwks.json
+    AUTH_ACTIVE_KID: ${AUTH_ACTIVE_KID:-dev-1}
+    AUTH_ISSUER: *issuer
+    AUTH_IDENTITY_QUEUES: '["tickets.identity.v1","notifications.identity.v1"]'
+    AUTH_AUDIENCES: '${AUTH_AUDIENCES:-["yafd-auth","yafd-tickets","yafd-chat","yafd-notifications"]}'
+x-notify: &notify
+  build: {context: ../services/notifications, target: runtime}
+  environment:
+    DB_URL: postgresql+asyncpg://notifications:${NOTIFICATIONS_DB_PASSWORD:?required}@notifications-postgres:5432/notifications
+    DB_HOST: notifications-postgres
+    DB_USER: notifications
+    DB_NAME: notifications
+    DB_PORT: 5432
+    DB_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:?required}
+    RABBITMQ_URL: *broker
+    RABBITMQ_HOST: rabbitmq
+    RABBITMQ_PORT: 5672
+    RABBITMQ_USER: ${RABBITMQ_USER:?required}
+    RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?required}
+    AUTH_ISSUER: *issuer
+    AUTH_JWKS_URL: http://auth:8000/.well-known/jwks.json
+    AUTH_API_URL: http://auth:8000
+x-tickets: &tickets
+  build: {context: ../services/tickets, target: runtime}
+  environment:
+    TICKETS_DATABASE_URL: postgresql+asyncpg://tickets:${TICKETS_DB_PASSWORD:?required}@tickets-postgres:5432/tickets
+    TICKETS_ISSUER: *issuer
+    TICKETS_JWKS_URL: http://auth:8000/.well-known/jwks.json
+    TICKETS_UPSTREAM_URL: http://auth:8000
+    TICKETS_CHAT_SECRET: ${CHAT_SERVICE_SECRET:?required}
+    TICKETS_RABBITMQ_URL: *broker
+x-chat: &chat
+  build: {context: ../services/chat, target: runtime}
+  environment:
+    CHAT_DATABASE_URL: postgresql+asyncpg://chat:${CHAT_DB_PASSWORD:?required}@chat-postgres:5432/chat
+    CHAT_SERVICE_SECRET: ${CHAT_SERVICE_SECRET:?required}
+    CHAT_ISSUER: *issuer
+    CHAT_JWKS_URL: http://auth:8000/.well-known/jwks.json
+    CHAT_UPSTREAM_URL: http://tickets:8000
+services:
+  auth-postgres:
+    <<: *db
+    environment:
+      POSTGRES_USER: auth
+      POSTGRES_DB: auth
+      POSTGRES_PASSWORD: ${AUTH_DB_PASSWORD:?required}
+    volumes: [auth_data:/var/lib/postgresql/data]
+    networks: [auth-db]
+  notifications-postgres:
+    <<: *db
+    environment:
+      POSTGRES_USER: notifications
+      POSTGRES_DB: notifications
+      POSTGRES_PASSWORD: ${NOTIFICATIONS_DB_PASSWORD:?required}
+    volumes: [notifications_data:/var/lib/postgresql/data]
+    networks: [notify-db]
+  tickets-postgres:
+    <<: *db
+    environment:
+      POSTGRES_USER: tickets
+      POSTGRES_DB: tickets
+      POSTGRES_PASSWORD: ${TICKETS_DB_PASSWORD:?required}
+    volumes: [tickets_data:/var/lib/postgresql/data]
+    networks: [tickets-db]
+  chat-postgres:
+    <<: *db
+    environment:
+      POSTGRES_USER: chat
+      POSTGRES_DB: chat
+      POSTGRES_PASSWORD: ${CHAT_DB_PASSWORD:?required}
+    volumes: [chat_data:/var/lib/postgresql/data]
+    networks: [chat-db]
+  auth-redis:
+    image: redis:7.4-alpine
+    networks: [limits]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  rabbitmq:
+    image: rabbitmq:4.4-management-alpine
+    hostname: rabbitmq
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?required}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?required}
+    volumes: [rabbit_data:/var/lib/rabbitmq]
+    networks: [events]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  auth-migrate:
+    <<: *auth
+    command: &migrate ["uv", "run", "--no-sync", "alembic", "upgrade", "head"]
+    depends_on:
+      auth-postgres: {condition: service_healthy}
+    networks: [auth-db]
+  notifications-migrate:
+    <<: *notify
+    command: *migrate
+    depends_on:
+      notifications-postgres: {condition: service_healthy}
+    networks: [notify-db]
+  tickets-migrate:
+    <<: *tickets
+    command: *migrate
+    depends_on:
+      tickets-postgres: {condition: service_healthy}
+    networks: [tickets-db]
+  chat-migrate:
+    <<: *chat
+    command: *migrate
+    depends_on:
+      chat-postgres: {condition: service_healthy}
+    networks: [chat-db]
+
+  auth:
+    <<: *auth
+    networks: [api, auth-db, limits]
+    volumes:
+      - type: bind
+        source: ${AUTH_KEYS_DIR:?required}
+        target: /run/auth-keys
+        read_only: true
+        bind: {create_host_path: false}
+    depends_on:
+      auth-migrate: {condition: service_completed_successfully}
+      auth-redis: {condition: service_healthy}
+    healthcheck: *ready
+    restart: unless-stopped
+  auth-outbox:
+    <<: *auth
+    command: ["/app/services/auth/.venv/bin/python", "-m", "yafd_auth.infrastructure.outbox"]
+    stop_grace_period: 25s
+    networks: [auth-db, events]
+    depends_on:
+      auth-migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+      tickets-identity-worker: {condition: service_started}
+      notifications-identity-worker: {condition: service_started}
+    restart: unless-stopped
+  notifications:
+    <<: *notify
+    networks: [api, notify-db]
+    depends_on:
+      notifications-migrate: {condition: service_completed_successfully}
+      auth: {condition: service_healthy}
+    healthcheck: *ready
+    restart: unless-stopped
+  notification-worker:
+    <<: *notify
+    networks: [notify-db, events]
+    command: ["uv", "run", "--no-sync", "python", "-m", "backend.worker"]
+    depends_on: &notify-deps
+      notifications-migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+    restart: unless-stopped
+  notifications-identity-worker:
+    <<: *notify
+    networks: [notify-db, events]
+    command: ["uv", "run", "--no-sync", "python", "-m", "backend.identity_worker"]
+    depends_on: *notify-deps
+    restart: unless-stopped
+
+  tickets:
+    <<: *tickets
+    networks: [api, tickets-db, chat-access]
+    depends_on:
+      tickets-migrate: {condition: service_completed_successfully}
+      auth: {condition: service_healthy}
+    healthcheck: *ready
+    stop_grace_period: 25s
+    restart: unless-stopped
+  tickets-identity-worker:
+    <<: *tickets
+    networks: [events, tickets-db]
+    command: ["python", "-m", "yafd_tickets.infrastructure.identity"]
+    depends_on: &ticket-deps
+      tickets-migrate: {condition: service_completed_successfully}
+      rabbitmq: {condition: service_healthy}
+    restart: unless-stopped
+    stop_grace_period: 25s
+  tickets-outbox:
+    <<: *tickets
+    networks: [events, tickets-db]
+    command: ["python", "-m", "yafd_tickets.infrastructure.outbox"]
+    depends_on: *ticket-deps
+    restart: unless-stopped
+    stop_grace_period: 25s
+
+  chat:
+    <<: *chat
+    networks: [api, chat-db, chat-access]
+    depends_on:
+      chat-migrate: {condition: service_completed_successfully}
+      tickets: {condition: service_healthy}
+    healthcheck: *ready
+    restart: unless-stopped
+    stop_grace_period: 25s
+  gateway:
+    build: ../services/gateway
+    ports: ["127.0.0.1:${GATEWAY_PORT:-8080}:8000"]
+    networks: [edge, api, limits]
+    environment:
+      AUTH_API_URL: http://auth:8000
+      TICKETS_API_URL: http://tickets:8000
+      CHAT_API_URL: http://chat:8000
+      NOTIFICATION_API_URL: http://notifications:8000
+      AUTH_ISSUER: *issuer
+      REDIS_URL: redis://auth-redis:6379/1
+      FRONTEND_ORIGIN: ${FRONTEND_ORIGIN:-http://localhost:3000}
+    depends_on:
+      auth: {condition: service_healthy}
+      auth-redis: {condition: service_healthy}
+      notifications: {condition: service_healthy}
+      chat: {condition: service_healthy}
+      tickets: {condition: service_healthy}
+      auth-outbox: {condition: service_started}
+    healthcheck: *ready
+    restart: unless-stopped
+
+networks:
+  edge: {}
+  api: {internal: true}
+  limits: {internal: true}
+  events: {internal: true}
+  chat-access: {internal: true}
+  auth-db: {internal: true}
+  notify-db: {internal: true}
+  tickets-db: {internal: true}
+  chat-db: {internal: true}
+
+volumes:
+  auth_data:
+  notifications_data:
+  tickets_data:
+  chat_data:
+  rabbit_data:

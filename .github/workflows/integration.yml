@@ -1,0 +1,40 @@
+name: Integration
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: platform
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: platform
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+        with:
+          version: "0.9.28"
+      - name: Clone pinned revisions and compare wheel contents
+        run: |
+          python scripts/bootstrap.py
+          uvx ruff@0.17.5 check scripts
+          uvx ruff@0.17.5 format --check scripts
+      - name: Start an isolated project
+        run: |
+          ../services/auth/.venv/bin/python scripts/prepare_env.py .qa --port 18947
+          docker compose -p yafd-qa-actions --env-file .qa/test.env config --quiet
+          docker compose -p yafd-qa-actions --env-file .qa/test.env up --build -d --wait --wait-timeout 240
+      - name: Exercise HTTP, WebSocket, delivery and recovery
+        run: ../services/gateway/.venv/bin/python scripts/e2e.py --project yafd-qa-actions --env-file .qa/test.env
+      - name: Remove isolated CI resources
+        if: always()
+        run: |
+          if [ -f .qa/test.env ]; then
+            docker compose -p yafd-qa-actions --env-file .qa/test.env down --volumes
+          fi

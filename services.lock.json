@@ -1,0 +1,26 @@
+{
+  "auth": {
+    "repository": "https://github.com/maniakalochka/YAFD-Auth.git",
+    "commit": "996939db0dfac7ba3158f56fee36318985286e36"
+  },
+  "tickets": {
+    "repository": "https://github.com/maniakalochka/YAFD-Tickets.git",
+    "commit": "ad8c72271408d4f9808c4afc7491c339e63459c6"
+  },
+  "chat": {
+    "repository": "https://github.com/maniakalochka/YAFD-Chat.git",
+    "commit": "8666a39808dc831703890b86b84b698c1c505470"
+  },
+  "notifications": {
+    "repository": "https://github.com/maniakalochka/YetAnotherFlowDesk-Notifications.git",
+    "commit": "051514743a7f83bcef1c85fd5d428eeea38f4e33"
+  },
+  "gateway": {
+    "repository": "https://github.com/maniakalochka/YAFD-Gateway.git",
+    "commit": "7c9d77494c04b234286fc24b0ae05320ded6c5d7"
+  },
+  "security": {
+    "repository": "https://github.com/maniakalochka/YAFD-Security.git",
+    "commit": "3bea75707b1768abebd86a69525ce27b9d127a28"
+  }
+}
